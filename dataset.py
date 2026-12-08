@@ -765,18 +765,27 @@ class Video_IterableDataset(IterableDataset):
         else:
             sample_step = 1
         
+        # Read sequentially (one seek, then grab) instead of seeking per sample:
+        # each seek re-decodes from the previous keyframe, which is very slow.
+        # In 'concat' mode the median is downscaled to the model input size anyway,
+        # so downscale each sample first to keep memory small (full-res 1080p
+        # samples need >12 GB and push the machine into swap).
+        downscale = self.bg_mode == 'concat'
         frame_list = []
-        for i in range(start_frame, end_frame, sample_step):
-            self.cap.set(cv2.CAP_PROP_POS_FRAMES, i)
-            success, frame = self.cap.read()
-            if not success:
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES, start_frame)
+        for i in range(start_frame, end_frame):
+            if (i - start_frame) % sample_step == 0:
+                success, frame = self.cap.read()
+                if not success:
+                    break
+                if downscale:
+                    frame = cv2.resize(frame, (self.WIDTH, self.HEIGHT), interpolation=cv2.INTER_AREA)
+                frame_list.append(frame)
+            elif not self.cap.grab():
                 break
-            frame_list.append(frame)
-        median = np.median(frame_list, 0)[..., ::-1] # BGR to RGB
-        if self.bg_mode == 'concat':
-            median = Image.fromarray(median.astype('uint8'))
-            median = np.array(median.resize(size=(self.WIDTH, self.HEIGHT)))
-            median = np.moveaxis(median, -1, 0)
+        median = np.median(np.stack(frame_list), 0)[..., ::-1] # BGR to RGB
+        if downscale:
+            median = np.moveaxis(median.astype('uint8'), -1, 0)
         print('Median image generated.')
         return median
     
