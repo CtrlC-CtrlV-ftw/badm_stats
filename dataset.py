@@ -722,11 +722,13 @@ class Video_IterableDataset(IterableDataset):
         frame_list = []
         while success:
             # Sample frames
+            # Each frame is processed (resized etc.) once when read and cached in
+            # frame_list; with sliding_step=1 every frame appears in seq_len windows.
             while len(frame_list) < self.seq_len:
                 success, frame = self.cap.read()
                 if not success:
                     break
-                frame_list.append(frame)
+                frame_list.append(self.__process_frame__(frame[..., ::-1])) # BGR to RGB
                 end_f_id += 1
 
             # Form a sequence
@@ -736,7 +738,7 @@ class Video_IterableDataset(IterableDataset):
                 data_idx.extend([(0, end_f_id-1)]*(self.seq_len - len(data_idx)))
                 frame_list.extend([frame_list[-1]]*(self.seq_len - len(frame_list)))
             data_idx = np.array(data_idx)
-            frames = self.__process__(np.array(frame_list)[..., ::-1])
+            frames = self.__stack_frames__(frame_list)
             yield data_idx, frames
 
             # Update the sliding window
@@ -789,35 +791,36 @@ class Video_IterableDataset(IterableDataset):
         print('Median image generated.')
         return median
     
-    def __process__(self, imgs):
-        """ Process the frame sequence. """
-        if self.bg_mode:
-            median_img = self.median
-        frames = np.array([]).reshape(0, self.HEIGHT, self.WIDTH)
-        for i in range(self.seq_len):
-            img = Image.fromarray(imgs[i])
-            if self.bg_mode == 'subtract':
-                img = Image.fromarray(np.sum(np.absolute(img - median_img), 2).astype('uint8'))
-                img = np.array(img.resize(size=(self.WIDTH, self.HEIGHT)))
-                img = img.reshape(1, self.HEIGHT, self.WIDTH)
-            elif self.bg_mode == 'subtract_concat':
-                diff_img = Image.fromarray(np.sum(np.absolute(img - median_img), 2).astype('uint8'))
-                diff_img = np.array(diff_img.resize(size=(self.WIDTH, self.HEIGHT)))
-                diff_img = diff_img.reshape(1, self.HEIGHT, self.WIDTH)
-                img = np.array(img.resize(size=(self.WIDTH, self.HEIGHT)))
-                img = np.moveaxis(img, -1, 0)
-                img = np.concatenate((img, diff_img), axis=0)
-            else:
-                img = np.array(img.resize(size=(self.WIDTH, self.HEIGHT)))
-                img = np.moveaxis(img, -1, 0)
-            
-            frames = np.concatenate((frames, img), axis=0)
-        
+    def __process_frame__(self, img):
+        """ Process a single RGB frame into model input channels (C, H, W). """
+        img = Image.fromarray(np.ascontiguousarray(img))
+        if self.bg_mode == 'subtract':
+            img = Image.fromarray(np.sum(np.absolute(img - self.median), 2).astype('uint8'))
+            img = np.array(img.resize(size=(self.WIDTH, self.HEIGHT)))
+            return img.reshape(1, self.HEIGHT, self.WIDTH)
+        elif self.bg_mode == 'subtract_concat':
+            diff_img = Image.fromarray(np.sum(np.absolute(img - self.median), 2).astype('uint8'))
+            diff_img = np.array(diff_img.resize(size=(self.WIDTH, self.HEIGHT)))
+            diff_img = diff_img.reshape(1, self.HEIGHT, self.WIDTH)
+            img = np.array(img.resize(size=(self.WIDTH, self.HEIGHT)))
+            img = np.moveaxis(img, -1, 0)
+            return np.concatenate((img, diff_img), axis=0)
+        else:
+            img = np.array(img.resize(size=(self.WIDTH, self.HEIGHT)))
+            return np.moveaxis(img, -1, 0)
+
+    def __stack_frames__(self, frame_list):
+        """ Stack processed frames into a normalized model input sequence. """
+        frames = np.concatenate(frame_list, axis=0).astype(np.float64)
         if self.bg_mode == 'concat':
-            frames = np.concatenate((median_img, frames), axis=0)
-        
+            frames = np.concatenate((self.median, frames), axis=0)
+
         # Normalization
         frames /= 255.
         return frames
+
+    def __process__(self, imgs):
+        """ Process the frame sequence. """
+        return self.__stack_frames__([self.__process_frame__(imgs[i]) for i in range(self.seq_len)])
 
         
