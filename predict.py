@@ -102,7 +102,7 @@ if __name__ == '__main__':
 
     num_workers = args.batch_size if args.batch_size <= 16 else 16
     video_file = args.video_file
-    video_name = video_file.split('/')[-1][:-4]
+    video_name = os.path.splitext(os.path.basename(video_file))[0]
     video_range = args.video_range if args.video_range else None
     large_video = args.large_video
     out_csv_file = os.path.join(args.save_dir, f'{video_name}_ball.csv')
