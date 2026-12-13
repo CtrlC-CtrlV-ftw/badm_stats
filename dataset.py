@@ -713,10 +713,13 @@ class Video_IterableDataset(IterableDataset):
         self.bg_mode = bg_mode
         if self.bg_mode:
             self.median = median if median is not None else self.__gen_median__(max_sample_num, video_range)
+        # VideoCapture can't be pickled into a DataLoader worker; __iter__ reopens it.
+        self.cap.release()
+        del self.cap
 
     def __iter__(self):
         """ Return the data squentially. """
-        self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+        cap = cv2.VideoCapture(self.video_file)
         success = True
         start_f_id, end_f_id = 0, 0
         frame_list = []
@@ -725,7 +728,7 @@ class Video_IterableDataset(IterableDataset):
             # Each frame is processed (resized etc.) once when read and cached in
             # frame_list; with sliding_step=1 every frame appears in seq_len windows.
             while len(frame_list) < self.seq_len:
-                success, frame = self.cap.read()
+                success, frame = cap.read()
                 if not success:
                     break
                 frame_list.append(self.__process_frame__(frame[..., ::-1])) # BGR to RGB
@@ -745,7 +748,7 @@ class Video_IterableDataset(IterableDataset):
             frame_list = frame_list[self.sliding_step:]
             start_f_id = start_f_id + self.sliding_step
 
-        self.cap.release()
+        cap.release()
 
     def __gen_median__(self, max_sample_num, video_range):
         """ Generate the median image.
@@ -810,14 +813,12 @@ class Video_IterableDataset(IterableDataset):
             return np.moveaxis(img, -1, 0)
 
     def __stack_frames__(self, frame_list):
-        """ Stack processed frames into a normalized model input sequence. """
-        frames = np.concatenate(frame_list, axis=0).astype(np.float64)
+        """ Stack processed frames into a uint8 model input sequence.
+            Kept as uint8 (4x smaller than float32) so batching is cheap; the caller divides by 255 on the device.
+        """
         if self.bg_mode == 'concat':
-            frames = np.concatenate((self.median, frames), axis=0)
-
-        # Normalization
-        frames /= 255.
-        return frames
+            frame_list = [self.median] + frame_list
+        return np.concatenate(frame_list, axis=0)
 
     def __process__(self, imgs):
         """ Process the frame sequence. """

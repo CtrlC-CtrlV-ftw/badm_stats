@@ -150,7 +150,7 @@ if __name__ == '__main__':
         if large_video:
             dataset = Video_IterableDataset(video_file, seq_len=seq_len, sliding_step=seq_len, bg_mode=bg_mode, 
                                             max_sample_num=args.max_sample_num, video_range=video_range)
-            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, drop_last=False)
+            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=1, drop_last=False) # >1 worker would replay the whole video per worker
             print(f'Video length: {dataset.video_len}')
         else:
             # Sample all frames from video
@@ -160,7 +160,8 @@ if __name__ == '__main__':
             data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=num_workers, drop_last=False)
 
         for step, (i, x) in enumerate(tqdm(data_loader)):
-            x = x.float().to(device)
+            x = x.to(device)
+            x = x.float() / 255. if x.dtype == torch.uint8 else x.float() # Video_IterableDataset yields uint8
             with torch.no_grad():
                 y_pred = tracknet(x).detach().cpu()
             
@@ -173,7 +174,7 @@ if __name__ == '__main__':
         if large_video:
             dataset = Video_IterableDataset(video_file, seq_len=seq_len, sliding_step=1, bg_mode=bg_mode,
                                             max_sample_num=args.max_sample_num, video_range=video_range)
-            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, drop_last=False)
+            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=1, drop_last=False) # >1 worker would replay the whole video per worker
             video_len = dataset.video_len
             print(f'Video length: {video_len}')
             
@@ -193,7 +194,8 @@ if __name__ == '__main__':
         y_pred_buffer = torch.zeros((buffer_size, seq_len, HEIGHT, WIDTH), dtype=torch.float32)
         weight = get_ensemble_weight(seq_len, args.eval_mode)
         for step, (i, x) in enumerate(tqdm(data_loader)):
-            x = x.float().to(device)
+            x = x.to(device)
+            x = x.float() / 255. if x.dtype == torch.uint8 else x.float() # Video_IterableDataset yields uint8
             b_size, seq_len = i.shape[0], i.shape[1]
             with torch.no_grad():
                 y_pred = tracknet(x).detach().cpu()
